@@ -1,0 +1,41 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Optional regional WAF for SecureTickets lab
+Parameters:
+  ApiId:
+    Type: String
+Resources:
+  LabAcl:
+    Type: AWS::WAFv2::WebACL
+    Properties:
+      Scope: REGIONAL
+      DefaultAction: {Allow: {}}
+      VisibilityConfig: {SampledRequestsEnabled: false, CloudWatchMetricsEnabled: true, MetricName: SecureTickets}
+      Rules:
+        - Name: LabProof
+          Priority: 0
+          Action: {Block: {}}
+          Statement:
+            ByteMatchStatement:
+              FieldToMatch: {SingleHeader: {Name: x-lab-waf-test}}
+              PositionalConstraint: EXACTLY
+              SearchString: block
+              TextTransformations:
+                - {Priority: 0, Type: NONE}
+          VisibilityConfig: {SampledRequestsEnabled: false, CloudWatchMetricsEnabled: true, MetricName: LabProof}
+        - Name: RateLimit
+          Priority: 1
+          Action: {Block: {}}
+          Statement:
+            RateBasedStatement:
+              Limit: 100
+              AggregateKeyType: IP
+              EvaluationWindowSec: 60
+          VisibilityConfig: {SampledRequestsEnabled: false, CloudWatchMetricsEnabled: true, MetricName: RateLimit}
+  Association:
+    Type: AWS::WAFv2::WebACLAssociation
+    Properties:
+      WebACLArn: !GetAtt LabAcl.Arn
+      ResourceArn: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/restapis/${ApiId}/stages/lab
+Outputs:
+  WebAclArn:
+    Value: !GetAtt LabAcl.Arn

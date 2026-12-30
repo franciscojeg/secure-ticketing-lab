@@ -1,0 +1,85 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  Optional edge layer for SecureTickets lab v0.2. CloudFront in front of the
+  regional API Gateway with an AWS WAF web ACL of scope CLOUDFRONT. Deploy in us-east-1.
+Parameters:
+  ApiDomain:
+    Type: String
+    Description: ApiDomain output of the SAM stack (abc123.execute-api.us-east-1.amazonaws.com)
+    AllowedPattern: '^[a-z0-9]+\.execute-api\.[a-z0-9-]+\.amazonaws\.com$'
+  OriginVerifySecret:
+    Type: String
+    NoEcho: true
+    MinLength: 32
+    Description: Random value that CloudFront adds as x-origin-verify. Use the same value in the SAM stack.
+Rules:
+  OnlyUsEast1:
+    Assertions:
+      - Assert: !Equals [!Ref 'AWS::Region', us-east-1]
+        AssertDescription: A web ACL with scope CLOUDFRONT must be created in us-east-1.
+Resources:
+  EdgeAcl:
+    Type: AWS::WAFv2::WebACL
+    Properties:
+      Scope: CLOUDFRONT
+      DefaultAction: {Allow: {}}
+      VisibilityConfig: {SampledRequestsEnabled: true, CloudWatchMetricsEnabled: true, MetricName: SecureTicketsEdge}
+      Rules:
+        - Name: EdgeLabProof
+          Priority: 0
+          Action: {Block: {}}
+          Statement:
+            ByteMatchStatement:
+              FieldToMatch: {SingleHeader: {Name: x-lab-waf-test}}
+              PositionalConstraint: EXACTLY
+              SearchString: block
+              TextTransformations:
+                - {Priority: 0, Type: NONE}
+          VisibilityConfig: {SampledRequestsEnabled: true, CloudWatchMetricsEnabled: true, MetricName: EdgeLabProof}
+        - Name: EdgeRateLimit
+          Priority: 1
+          Action: {Block: {}}
+          Statement:
+            RateBasedStatement:
+              Limit: 100
+              AggregateKeyType: IP
+              EvaluationWindowSec: 60
+          VisibilityConfig: {SampledRequestsEnabled: true, CloudWatchMetricsEnabled: true, MetricName: EdgeRateLimit}
+  Distribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: SecureTickets lab edge (fictional data, no real payments)
+        HttpVersion: http2and3
+        PriceClass: PriceClass_100
+        WebACLId: !GetAtt EdgeAcl.Arn
+        Origins:
+          - Id: TicketApiOrigin
+            DomainName: !Ref ApiDomain
+            OriginPath: /lab
+            CustomOriginConfig:
+              HTTPSPort: 443
+              OriginProtocolPolicy: https-only
+              OriginSSLProtocols: [TLSv1.2]
+            OriginCustomHeaders:
+              - HeaderName: x-origin-verify
+                HeaderValue: !Ref OriginVerifySecret
+        DefaultCacheBehavior:
+          TargetOriginId: TicketApiOrigin
+          ViewerProtocolPolicy: https-only
+          AllowedMethods: [GET, HEAD, OPTIONS, PUT, POST, PATCH, DELETE]
+          CachedMethods: [GET, HEAD]
+          Compress: false
+          # Managed CachingDisabled: the API is dynamic and per user.
+          CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
+          # Managed AllViewerExceptHostHeader: forwards Authorization and keeps the
+          # execute-api Host header that API Gateway expects.
+          OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac
+Outputs:
+  EdgeUrl:
+    Value: !Sub https://${Distribution.DomainName}
+  DistributionId:
+    Value: !Ref Distribution
+  EdgeWebAclArn:
+    Value: !GetAtt EdgeAcl.Arn

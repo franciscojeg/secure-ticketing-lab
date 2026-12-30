@@ -1,0 +1,115 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: SecureTickets educational lab v0.2; no real payments.
+Parameters:
+  OriginVerifySecret:
+    Type: String
+    NoEcho: true
+    Default: ''
+    Description: >-
+      Optional (phase 7). When set, the function only serves requests that carry
+      the same value in the x-origin-verify header added by CloudFront. Leave empty
+      to call the regional endpoint directly (phases 1 to 6).
+Resources:
+  UserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      AdminCreateUserConfig:
+        AllowAdminCreateUserOnly: true
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 12
+          RequireUppercase: true
+          RequireLowercase: true
+          RequireNumbers: true
+          RequireSymbols: true
+      UserPoolTier: LITE
+  UserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref UserPool
+      GenerateSecret: false
+      ExplicitAuthFlows:
+        - ALLOW_USER_PASSWORD_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+      PreventUserExistenceErrors: ENABLED
+  TicketTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: pk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: pk
+          KeyType: HASH
+  TicketApi:
+    Type: AWS::Serverless::Api
+    Properties:
+      StageName: lab
+      EndpointConfiguration: REGIONAL
+      MethodSettings:
+        - ResourcePath: '/*'
+          HttpMethod: '*'
+          ThrottlingRateLimit: 20
+          ThrottlingBurstLimit: 40
+          MetricsEnabled: true
+      Auth:
+        DefaultAuthorizer: Cognito
+        Authorizers:
+          Cognito:
+            UserPoolArn: !GetAtt UserPool.Arn
+  TicketFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: app.handler
+      Runtime: python3.12
+      Timeout: 15
+      MemorySize: 256
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref TicketTable
+          ORIGIN_VERIFY_SECRET: !Ref OriginVerifySecret
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem, dynamodb:ConditionCheckItem]
+              Resource: !GetAtt TicketTable.Arn
+      Events:
+        ListSeats:
+          Type: Api
+          Properties: {RestApiId: !Ref TicketApi, Path: /seats, Method: GET}
+        JoinQueue:
+          Type: Api
+          Properties: {RestApiId: !Ref TicketApi, Path: /queue, Method: POST}
+        QueueStatus:
+          Type: Api
+          Properties: {RestApiId: !Ref TicketApi, Path: /queue, Method: GET}
+        Reserve:
+          Type: Api
+          Properties: {RestApiId: !Ref TicketApi, Path: /reserve, Method: POST}
+        Purchase:
+          Type: Api
+          Properties: {RestApiId: !Ref TicketApi, Path: /purchase, Method: POST}
+  FunctionLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${TicketFunction}
+      RetentionInDays: 7
+Outputs:
+  ApiUrl:
+    Value: !Sub https://${TicketApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/lab
+  ApiId:
+    Value: !Ref TicketApi
+  ApiDomain:
+    Description: Origin domain for the optional CloudFront stack (edge.yaml)
+    Value: !Sub ${TicketApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}
+  UserPoolId:
+    Value: !Ref UserPool
+  ClientId:
+    Value: !Ref UserPoolClient
+  TableName:
+    Value: !Ref TicketTable
+  FunctionName:
+    Value: !Ref TicketFunction

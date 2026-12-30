@@ -1,0 +1,4 @@
+boto3>=1.35,<2
+# Needed by boto3 to read credentials created with `aws login` (login provider).
+botocore[crt]>=1.35,<2
+mcp>=1.12,<2
